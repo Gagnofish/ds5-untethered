@@ -1,0 +1,19 @@
+name: Check feedback switching on Windows
+on:
+  push:
+    branches: [verify/feedback-41-win]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test tests/Kopru.Core.Tests --filter "FullyQualifiedName~FeedbackSwitchTests|FullyQualifiedName~KeyboardAndPadSwitchFeedback"
+      - run: dotnet test tests/Kopru.App.Tests --filter "FullyQualifiedName~KeyboardMouseFeedbackTests|FullyQualifiedName~PauseHapticsAppTests|FullyQualifiedName~XboxTriggerOptInAppTests"
