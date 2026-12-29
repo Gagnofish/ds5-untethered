@@ -1,0 +1,21 @@
+name: Check Steam game detection on Windows
+on:
+  push:
+    branches: [verify/steam-appinfo-win]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test Steam parsing, installed games and controller selection
+        run: dotnet test tests/Kopru.Core.Tests -c Release --filter "FullyQualifiedName~PlayStationSupportTests|FullyQualifiedName~InstalledGameFinderTests|FullyQualifiedName~FoundGamesTests|FullyQualifiedName~GameModeTests|FullyQualifiedName~AutoPadTypeTests|FullyQualifiedName~SteamInputTests"
+      - name: Test the installed games list and controller type UI
+        run: dotnet test tests/Kopru.App.Tests -c Release --filter "FullyQualifiedName~InstalledGamesAppTests|FullyQualifiedName~AutoPadTypeAppTests|FullyQualifiedName~GameModeAppTests"
