@@ -1,0 +1,97 @@
+name: Build independent feedback preview
+on:
+  push:
+    branches: [preview/feedback-68-win-x64]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test feedback and settings
+        run: |
+          dotnet test tests/Kopru.Core.Tests -c Release --filter "FullyQualifiedName~FeedbackSwitchTests|FullyQualifiedName~KeyboardAndPadSwitchFeedback"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/Kopru.App.Tests -c Release --filter "FullyQualifiedName~KeyboardMouseFeedbackTests|FullyQualifiedName~PauseHapticsAppTests|FullyQualifiedName~XboxTriggerOptInAppTests"
+      - name: Self-contained portable build
+        run: |
+          $script = Get-Content tools/publish.ps1 -Raw
+          $index = $script.IndexOf('# --- Zip ---')
+          if ($index -lt 0) { throw 'Publish script changed' }
+          $script.Substring(0, $index) | Set-Content tools/stage-preview.ps1 -Encoding utf8
+          & ./tools/stage-preview.ps1 -StagingDir (Join-Path $PWD 'artifacts/preview')
+          $dir = 'artifacts/preview'
+          Rename-Item "$dir/Kopru.App.exe" 'DS5-Feedback-Preview.exe'
+          Copy-Item tools/release/FeedbackPreview.txt "$dir/README.txt" -Force
+          "Build source https://github.com/Gagnofish/ds5-untethered/tree/$env:GITHUB_SHA" | Add-Content "$dir/README.txt"
+          Get-FileHash "$dir/DS5-Feedback-Preview.exe","$dir/Kopru.App.dll","$dir/Kopru.Core.dll" | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DS5-Feedback-Preview-0.2.9-PR68-win-x64-Portable
+          path: artifacts/preview/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Compile separate per-user installer
+        run: |
+          $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
+          & $iscc '/Q' "/DStagingDir=$PWD\artifacts\preview" "/DOutputDir=$PWD\artifacts" 'tools\installer\FeedbackPreview.iss'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash 'artifacts/*-Setup.exe' | Format-List
+      - name: Test coexistence, launch, and uninstall on clean Windows runner
+        run: |
+          $setup = (Get-Item 'artifacts/*-Setup.exe').FullName
+          $app = "$env:LOCALAPPDATA\Programs\DS5 Untethered Feedback Preview"
+          $data = "$env:LOCALAPPDATA\Untethered-FeedbackPreview"
+          $stable = "$env:LOCALAPPDATA\Untethered"
+          $stockApp = "$env:LOCALAPPDATA\Programs\DS5 Untethered"
+          foreach ($path in @($app,$data,$stable,$stockApp)) { if (Test-Path $path) { throw "Unexpected existing path on runner" } }
+          New-Item -ItemType Directory -Path $stable,$stockApp | Out-Null
+          '{"original":true}' | Set-Content "$stable\settings.json" -NoNewline
+          'original' | Set-Content "$stockApp\Kopru.App.exe" -NoNewline
+          $proc = Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "Install failed $($proc.ExitCode)" }
+          $exe = Join-Path $app 'DS5-Feedback-Preview.exe'
+          if (!(Test-Path $exe)) { throw 'Missing exe' }
+          $proc = Start-Process $exe -WorkingDirectory $app -PassThru
+          try {
+            for ($n=0; $n -lt 30; $n++) {
+              Start-Sleep 1
+              $proc.Refresh()
+              if ($proc.HasExited) { throw "App exited $($proc.ExitCode)" }
+              if ((Test-Path "$data\settings.json") -and $proc.MainWindowTitle -like '*Feedback Preview*') { break }
+            }
+            Write-Host "Window $($proc.MainWindowTitle)"
+            if ($proc.MainWindowTitle -notlike '*Feedback Preview*') { throw 'Unexpected title' }
+            $settings = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json
+            if ($settings.PauseFeedbackOnKeyboardMouse -ne $true) { throw 'Missing first-run switch' }
+            Write-Host 'First-run feedback switching verified'
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force; $proc.WaitForExit() }
+          }
+          $uninst = (Get-Item "$app\unins*.exe").FullName
+          $proc = Start-Process $uninst -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($proc.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
+          if ((Get-Content "$stable\settings.json" -Raw) -ne '{"original":true}' -or (Get-Content "$stockApp\Kopru.App.exe" -Raw) -ne 'original') { throw 'Original files changed' }
+          Write-Host 'Uninstall and stable profile sentinels verified'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DS5-Feedback-Preview-0.2.9-PR68-win-x64-Setup
+          path: artifacts/*-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

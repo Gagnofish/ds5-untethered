@@ -305,7 +305,7 @@ public interface ISettingsStore
 	void Save(AppSettings settings);
 }
 
-// %LOCALAPPDATA%\Untethered\settings.json
+// %LOCALAPPDATA%\Untethered-FeedbackPreview\settings.json
 public sealed class JsonSettingsStore(string path) : ISettingsStore
 {
 	private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
@@ -362,12 +362,12 @@ public interface IStartupRegistration
 	void Set(bool enabled);
 }
 
-// HKCU\Software\Microsoft\Windows\CurrentVersion\Run, value "Untethered" = the current exe with --minimized (starts in
+// HKCU\Software\Microsoft\Windows\CurrentVersion\Run, value "Untethered-FeedbackPreview" = the current exe with --minimized (starts in
 // the tray).
 public sealed class RunKeyStartupRegistration : IStartupRegistration
 {
 	public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-	public const string ValueName = "Untethered";
+	public const string ValueName = "Untethered-FeedbackPreview";
 	public const string MinimizedArgument = "--minimized";
 
 	public static string CommandLine(string exe) => "\"" + exe + "\" " + MinimizedArgument;

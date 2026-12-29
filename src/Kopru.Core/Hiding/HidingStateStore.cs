@@ -149,11 +149,10 @@ public sealed class HidingStateStore(string path, HidingOwner? owner = null, Fun
 
 	public static HidingStateStore CreateDefault() => new(System.IO.Path.Combine(AppPaths.DataDirectory, FileName));
 
-	// Where older versions kept their flat file: the Untethered folder, then the folder before the rename.
+	// Keep preview recovery inside its own profile.
 	public static IReadOnlyList<string> LegacyPaths() =>
 	[
-		System.IO.Path.Combine(AppPaths.DataDirectory, LegacyFileName),
-		System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopru", LegacyFileName)
+		System.IO.Path.Combine(AppPaths.DataDirectory, LegacyFileName)
 	];
 
 	public bool IsRunning(HidingOwner other) => other == Owner || (isRunning ?? HidingOwner.IsRunning)(other);

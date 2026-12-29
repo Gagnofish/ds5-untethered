@@ -1,0 +1,22 @@
+DS5 Untethered · Feedback Preview   /   非官方键鼠切换测试版
+Windows x64 · 0.2.9 + PR #68
+
+从系统托盘彻底退出原版后，启动 DS5-Feedback-Preview.exe。不能同时运行两个版本。
+首次使用请完成初始设置，系统已装好的 USBip 和 HidHide 驱动可共用。
+本版首次启动默认开启「设置 → 触觉反馈 → 使用键鼠时暂停反馈」。
+在游戏中放下手柄，按键盘、点击或移动鼠标。再按手柄按键、推摇杆或扣扳机恢复反馈。
+长时间搁置时若要保持连接，请确认手柄闲置自动关机和低电量省电设置。
+测试版的设置、配置和日志独立存放在 %LOCALAPPDATA%\Untethered-FeedbackPreview。
+切回原版前先从托盘退出测试版。卸载测试版时请保留共享驱动。
+本包禁用原版的程序更新器，未做代码签名。
+
+Unofficial test build. Exit the other version from the tray before starting.
+With this app in the background, keyboard or mouse input pauses feedback.
+Using the pad resumes it. Idle power-off remains independent.
+Separate settings folder and startup entry. USBip and HidHide are shared.
+No stable updater. Keep both drivers when returning to the original.
+For the portable build, extract the entire folder before running DS5-Feedback-Preview.exe.
+
+Original project https://github.com/Midzer00/ds5-untethered
+Change https://github.com/Midzer00/ds5-untethered/pull/68
+GPL-3.0-or-later. See LICENSE and THIRD-PARTY-NOTICES.md.

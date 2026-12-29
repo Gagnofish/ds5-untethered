@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 namespace Kopru.Core;
 
-// Per-user data folder of the app: %LOCALAPPDATA%\Untethered (settings, hiding state, controller identity).
+// Per-user data folder of the app: %LOCALAPPDATA%\Untethered-FeedbackPreview (settings, hiding state, controller identity).
 public static class AppPaths
 {
-	public const string FolderName = "Untethered";
+	public const string FolderName = "Untethered-FeedbackPreview";
 
 	public static string DataDirectory { get; } =
 		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FolderName);

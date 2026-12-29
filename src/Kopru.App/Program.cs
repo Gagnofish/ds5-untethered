@@ -12,6 +12,9 @@ internal static class Program
 	// The running copy's guard (null in tests, which never go through Main). App listens on it for later starts.
 	public static SingleInstance? Instance { get; private set; }
 
+	[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+	private static extern int MessageBoxW(nint owner, string text, string caption, uint type);
+
 	[STAThread]
 	public static void Main(string[] args)
 	{
@@ -31,6 +34,13 @@ internal static class Program
 				return;
 			case InstanceDecision.ShowOtherAndExit:
 				bool answered = instance.AskFirstToShow(SingleInstance.DefaultAnswerTimeout);
+				if (OperatingSystem.IsWindows())
+				{
+					string message = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
+						? "已有一个 DS5 Untethered 正在运行。请从系统托盘退出当前版本，再启动测试版。"
+						: "DS5 Untethered is already running. Exit the current copy from the system tray before starting the preview.";
+					MessageBoxW(0, message, "DS5 Untethered · Feedback Preview", 0x40);
+				}
 				AppLog.Write(answered ? "start: already running; showed its window and exits" : "start: already running but it did not answer; exits");
 				return;
 		}

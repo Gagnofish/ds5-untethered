@@ -365,7 +365,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
 public static class AppInfo
 {
 	// Product name; the same in every language.
-	public const string Name = "DS5 Untethered";
+	public const string Name = "DS5 Untethered · Feedback Preview";
 
 	// The app assembly's version: "0.2.8", or "0.2.8.1" when it has a fourth part. The update check compares with it, so
 	// a dropped fourth part would offer the running version to itself again and again.

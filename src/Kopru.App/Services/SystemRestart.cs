@@ -142,7 +142,7 @@ public sealed class RegistryRunOnceStore : IRunOnceStore
 // while setup is not completed) shows. One value under our own name: registering again replaces it.
 public sealed class RunOnceRegistration(IRunOnceStore store, Func<string?> exePath)
 {
-	public const string ValueName = "Untethered";
+	public const string ValueName = "Untethered-FeedbackPreview";
 
 	public static string CommandLine(string exe) => "\"" + exe + "\"";
 
