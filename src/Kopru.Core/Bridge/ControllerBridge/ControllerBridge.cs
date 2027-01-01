@@ -233,6 +233,7 @@ public sealed partial class ControllerBridge : IDisposable
 		pad.HostReleased += OnHostReleased;
 		refill = RefillRumble;
 		session.HapticsRefill = refill;
+		session.HapticsMute = MuteHaptics;
 	}
 
 	// Times rumble was topped up while the game sent no audio (diagnostics, tests).
@@ -545,6 +546,10 @@ public sealed partial class ControllerBridge : IDisposable
 		if (session.HapticsRefill == refill)
 		{
 			session.HapticsRefill = null;
+		}
+		if (session.HapticsMute == MuteHaptics)
+		{
+			session.HapticsMute = null;
 		}
 	}
 
@@ -925,6 +930,20 @@ public sealed partial class ControllerBridge : IDisposable
 			}
 		}
 		return (haptics, speaker);
+	}
+
+	// Switch between whole packets. A queued overlay or filter tail must not play on the
+	// next silent packet, and a muted source may never send another packet to carry rumble.
+	private void MuteHaptics(bool muted)
+	{
+		lock (audioGate)
+		{
+			overlayHead = overlayCount = 0;
+			converter.Reset();
+			Interlocked.Exchange(ref lastAudio, long.MinValue / 2);
+			Interlocked.Exchange(ref lastAudioHaptics, long.MinValue / 2);
+			session.Haptics.SetMuted(muted);
+		}
 	}
 
 	private void OnAudio(ReadOnlyMemory<byte> audio)

@@ -329,11 +329,14 @@ public class HapticsIdleTests
 		Assert.Equal(1, session.HapticsStreams);
 	}
 
-	[Fact]
-	public void FeedbackResume_RestartsHeldRumbleAfterTheStreamWentIdle()
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void FeedbackResume_RestartsHeldRumbleAfterTheStreamWentIdle(bool gameAudio, bool audioHaptics)
 	{
 		FakeLink link = new();
-		using BluetoothSession session = new(link);
+		using BluetoothSession session = new(link) { PauseHapticsInSilence = gameAudio || audioHaptics };
 		using VirtualDualSense pad = Pad();
 		using ControllerBridge bridge = new(session, pad) { Time = new GameClock() };
 		SendRumble(pad, 200, 100);
@@ -342,10 +345,17 @@ public class HapticsIdleTests
 		WaitUntil(() => !session.IsHapticsStreaming);
 		link.Writes.Clear();
 
+		// A last packet just before switching back must not leave the motors waiting for another one.
+		if (gameAudio)
+			pad.Submit(Audio(0, Silence), _ => { });
+		if (audioHaptics)
+			bridge.PushAudioHaptics(new sbyte[30], new sbyte[30]);
+
 		// The game still asks for exactly the same motors. Identical reports are filtered.
 		SendRumble(pad, 200, 100);
 		Assert.False(session.IsHapticsStreaming);
 		session.SetFeedbackPaused(false);
+		Assert.True(session.IsHapticsStreaming);
 		WaitUntil(() => link.Writes.Any(w => w[0] == BluetoothReports.HapticsId && w.AsSpan(13, 64).ContainsAnyExcept((byte)0)));
 	}
 

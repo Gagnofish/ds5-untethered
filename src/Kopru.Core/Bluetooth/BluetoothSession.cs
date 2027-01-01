@@ -511,6 +511,9 @@ public sealed class BluetoothSession : IDisposable
 	// (the bridge's rumble while the game sends no audio). Must be quick and must not call back into the stream.
 	public Action? HapticsRefill { get; set; }
 
+	// A bridge also has frames upstream of the mixer. Let it switch both under its audio lock.
+	internal Action<bool>? HapticsMute { get; set; }
+
 	// Makes the wait the haptics thread paces its reports with (tests); null = PreciseWait.Create.
 	public Func<IPreciseWait>? PreciseWaitFactory { get; set; }
 
@@ -633,7 +636,7 @@ public sealed class BluetoothSession : IDisposable
 		}
 		if (changed)
 		{
-			Haptics.SetMuted(paused);
+			(HapticsMute ?? Haptics.SetMuted)(paused);
 		}
 		// Ask the bridge for fresh samples after a long pause. It also expires stale
 		// Classic motors, so do this before restoring the first output report. The
