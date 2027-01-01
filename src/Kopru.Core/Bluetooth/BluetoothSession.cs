@@ -1442,7 +1442,7 @@ public sealed class BluetoothSession : IDisposable
 				// While the game's audio feeds the stream, the mixer holds a cushion against its bursts (HapticsMixer.FadeFrames).
 				bool gameFed = Fed;
 				int buffered = Haptics.Buffered;
-				bool sound = Haptics.Take(left, right, gameFed);
+				bool sound = Haptics.Take(left, right, gameFed, out int muteVersion);
 				if (sound)
 				{
 					HurryClassicRelease();
@@ -1477,6 +1477,13 @@ public sealed class BluetoothSession : IDisposable
 				}
 				long writeStarted = Stopwatch.GetTimestamp();
 				bool wrote = false;
+				// The controller may have paused and resumed during speaker encoding or the sink
+				// check. Silence only the old haptics, leaving the speaker and mic stream intact.
+				if (muteVersion != Haptics.MuteVersion)
+				{
+					Array.Clear(left);
+					Array.Clear(right);
+				}
 				if (sink != null)
 				{
 					try

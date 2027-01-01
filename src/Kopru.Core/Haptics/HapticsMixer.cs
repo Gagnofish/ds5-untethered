@@ -59,8 +59,10 @@ public sealed class HapticsMixer
 	}
 
 	private bool muted;
+	private volatile int muteVersion;
 
 	internal bool Muted => Volatile.Read(ref muted);
+	internal int MuteVersion => muteVersion;
 
 	// Keep the stream clock (including speaker and mic) running. Drop queued samples and the
 	// fade tail on both edges so a short hit never plays when switching back to the pad.
@@ -68,6 +70,7 @@ public sealed class HapticsMixer
 	{
 		lock (gate)
 		{
+			muteVersion++;
 			Volatile.Write(ref muted, value);
 			head = count = audible = fadeIn = fadeOut = gapFrames = 0;
 			lastLeft = lastRight = fadeFromLeft = fadeFromRight = 0;
@@ -187,15 +190,19 @@ public sealed class HapticsMixer
 	public bool Take(Span<sbyte> left, Span<sbyte> right) => Take(left, right, false);
 
 	// As Take; with hold, running dry fades out and holds until a cushion is buffered again (see FadeFrames).
-	public bool Take(Span<sbyte> left, Span<sbyte> right, bool hold)
+	public bool Take(Span<sbyte> left, Span<sbyte> right, bool hold) => Take(left, right, hold, out _);
+
+	// Tag the samples under the same lock that clears the queue on a feedback switch.
+	internal bool Take(Span<sbyte> left, Span<sbyte> right, bool hold, out int version)
 	{
 		if (hold)
 		{
-			return TakeHolding(left, right);
+			return TakeHolding(left, right, out version);
 		}
 		bool sound = false;
 		lock (gate)
 		{
+			version = muteVersion;
 			// Leaving hold mode (the game's audio stopped feeding): play on from whatever is buffered.
 			holding = false;
 			fadeIn = fadeOut = 0;
@@ -227,11 +234,12 @@ public sealed class HapticsMixer
 		return sound;
 	}
 
-	private bool TakeHolding(Span<sbyte> left, Span<sbyte> right)
+	private bool TakeHolding(Span<sbyte> left, Span<sbyte> right, out int version)
 	{
 		bool sound = false;
 		lock (gate)
 		{
+			version = muteVersion;
 			// Resumes once the fade-out has reached silence (no fade-in from part way down).
 			if (holding && fadeOut == 0 && count >= left.Length + cushion)
 			{
