@@ -631,19 +631,33 @@ public sealed class BluetoothSession : IDisposable
 		{
 			return;
 		}
+		if (changed)
+		{
+			Haptics.SetMuted(paused);
+		}
+		// Ask the bridge for fresh samples after a long pause. It also expires stale
+		// Classic motors, so do this before restoring the first output report. The
+		// refill can write output itself and must run outside outputGate.
+		if (!paused && (changed || classicPlaying))
+		{
+			try
+			{
+				HapticsRefill?.Invoke();
+			}
+			catch (Exception e)
+			{
+				Diagnostics.AppLog.Write("feedback: refilling haptics failed: " + e.Message);
+			}
+		}
 		try
 		{
 			lock (outputGate)
 			{
-				if (changed)
-				{
-					feedbackPaused = paused;
-					Haptics.SetMuted(paused);
-				}
-				else if (!feedbackWritePending)
+				if (!changed && !feedbackWritePending)
 				{
 					return;
 				}
+				feedbackPaused = paused;
 				feedbackAttempt = Time.GetTimestamp();
 				feedbackWritePending = true;
 				UpdateOutput(_ => { });
@@ -657,14 +671,11 @@ public sealed class BluetoothSession : IDisposable
 				Diagnostics.AppLog.Write("feedback: switching output failed: " + e.Message);
 			}
 		}
-		// The silent tail may have ended while muted. Identical game reports are filtered,
-		// so ask for fresh rumble now. The refill checks for stale motors and can itself
-		// write output, so never call it under outputGate.
+		// Identical game reports are filtered. Nothing else may restart an idle stream.
 		if (changed && !paused)
 		{
 			try
 			{
-				HapticsRefill?.Invoke();
 				WakeHaptics();
 			}
 			catch (Exception e)
