@@ -15,5 +15,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - run: dotnet test tests/Kopru.Core.Tests --filter "FullyQualifiedName~FeedbackSwitchTests|FullyQualifiedName~KeyboardAndPadSwitchFeedback"
-      - run: dotnet test tests/Kopru.App.Tests --filter "FullyQualifiedName~KeyboardMouseFeedbackTests|FullyQualifiedName~PauseHapticsAppTests|FullyQualifiedName~XboxTriggerOptInAppTests"
+      - name: Check native input registration before showing, hiding and restoring the window
+        run: dotnet run --project tools/FeedbackSmoke -c Release
+      - name: Exercise Bluetooth and USB switching with simulated devices
+        run: dotnet test tests/Kopru.Core.Tests -c Release --filter "FullyQualifiedName~FeedbackSwitchTests|FullyQualifiedName~KeyboardAndPadSwitchFeedback|FullyQualifiedName~KeyboardPause_|FullyQualifiedName~FeedbackResume_|FullyQualifiedName~FeedbackResumesOnTouch|FullyQualifiedName~BluetoothSessionWiredTests.FeedbackSwitch_|FullyQualifiedName~ClassicRumbleTests"
+      - name: Check mouse input and the opt-in switch
+        run: dotnet test tests/Kopru.App.Tests -c Release --filter "FullyQualifiedName~KeyboardMouseFeedbackTests|FullyQualifiedName~PauseHapticsAppTests|FullyQualifiedName~XboxTriggerOptInAppTests|FullyQualifiedName~HapticsPageMovedTests|FullyQualifiedName~AudioHapticsAppTests"
