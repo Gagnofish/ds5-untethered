@@ -110,6 +110,7 @@ public sealed class BluetoothSession : IDisposable
 		if (pauseFeedback)
 		{
 			feedbackPaused = true;
+			feedbackWritePending = true; // The first successful write clears this, even if USB isn't ready at startup.
 			Haptics.SetMuted(true);
 		}
 	}

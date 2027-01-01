@@ -128,6 +128,28 @@ public class FeedbackSwitchTests
 	}
 
 	[Fact]
+	public void InitialPauseRetriesWhenTheUsbLinkWasNotReadyForStartupWrites()
+	{
+		FakeLink link = new(Transport.Usb) { FailWrites = true };
+		GameClock clock = new();
+		using BluetoothSession session = new(link, pauseFeedback: true) { Time = clock };
+		session.Start();
+		session.SetClassicRumble(50, 80);
+		Assert.Empty(link.Writes);
+
+		link.FailWrites = false;
+		clock.Advance(TimeSpan.FromMilliseconds(100));
+		session.SetFeedbackPaused(true);
+		clock.Advance(TimeSpan.FromSeconds(1));
+		session.SetFeedbackPaused(true);
+		byte[] sent = Assert.Single(link.Writes)[1..];
+		Assert.Equal(0, sent[OutputBlock.MotorLeft]);
+		Assert.Equal(0, sent[OutputBlock.MotorRight]);
+		Assert.Equal(TriggerEffects.Off(), sent.AsSpan(OutputBlock.RightTrigger, TriggerEffects.Size).ToArray());
+		Assert.Equal(TriggerEffects.Off(), sent.AsSpan(OutputBlock.LeftTrigger, TriggerEffects.Size).ToArray());
+	}
+
+	[Fact]
 	public void PartialGameOutputFinishesAPendingResumeAndCancelsItsRetry()
 	{
 		FakeLink link = new();
