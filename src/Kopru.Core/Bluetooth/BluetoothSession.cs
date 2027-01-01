@@ -629,19 +629,21 @@ public sealed class BluetoothSession : IDisposable
 	// Only the input reader changes this, after forwarding the input. Output writes see it under
 	// outputGate. A partial game report can leave either trigger latched on the controller, so
 	// remember the last valid effect on each side even before the first pause.
-	private bool feedbackPaused;
+	// Null until the first pause. A session that never switched keeps the usual link hand-off.
+	private bool? feedbackPaused;
 	// The reader retries a failed switch at most ten times a second. Any successful output
 	// in the meantime carries the switch too (including both triggers on resume).
 	private volatile bool feedbackWritePending;
 	private long feedbackAttempt;
 	private static readonly TimeSpan FeedbackRetry = TimeSpan.FromMilliseconds(100);
+	private bool FeedbackRetryDue => feedbackWritePending && Time.GetElapsedTime(Volatile.Read(ref feedbackAttempt)) >= FeedbackRetry;
 	private static readonly byte[] TriggerOff = TriggerEffects.Off();
 	private readonly byte[] lastRightEffect = TriggerEffects.Off(), lastLeftEffect = TriggerEffects.Off();
 
 	internal void SetFeedbackPaused(bool paused)
 	{
-		bool changed = feedbackPaused != paused;
-		if (!changed && (!feedbackWritePending || Time.GetElapsedTime(feedbackAttempt) < FeedbackRetry))
+		bool changed = (feedbackPaused ?? false) != paused;
+		if (!changed && !FeedbackRetryDue)
 		{
 			return;
 		}
@@ -667,13 +669,12 @@ public sealed class BluetoothSession : IDisposable
 		{
 			lock (outputGate)
 			{
-				if (!changed && !feedbackWritePending)
+				if (!changed && !FeedbackRetryDue)
 				{
 					return;
 				}
 				feedbackPaused = paused;
-				feedbackAttempt = Time.GetTimestamp();
-				feedbackWritePending = true;
+				MarkFeedbackPending();
 				UpdateOutput(_ => { });
 			}
 		}
@@ -732,7 +733,7 @@ public sealed class BluetoothSession : IDisposable
 			{
 				sent.AsSpan(OutputBlock.LeftTrigger, TriggerEffects.Size).CopyTo(lastLeftEffect);
 			}
-			if (feedbackPaused)
+			if (feedbackPaused == true)
 			{
 				// Explicit stops for latched motors and triggers, without changing the requested state.
 				OutputBlock.SetRumble(sent, 0, 0, RumbleBits.All);
@@ -942,20 +943,45 @@ public sealed class BluetoothSession : IDisposable
 		Diagnostics.AppLog.Write(audio != null
 			? "wired: input and output over USB, haptics/speaker over USB audio"
 			: "wired: input and output over USB");
+		SendLinkState();
+	}
+
+	// A successful switch on the previous link says nothing about the new one. Carry both
+	// latched triggers even if the last game report only updated one side, and retry a lost write.
+	private void SendLinkState(bool fallback = false)
+	{
 		try
 		{
-			UpdateOutput(b =>
+			lock (outputGate)
 			{
-				if (WiredTuning.SpeakerIdleVolume != null && !WriteRoute(b))
+				if (feedbackPaused.HasValue)
 				{
-					AudioOutput.Clear(b);
+					MarkFeedbackPending();
 				}
-			});
+				else if (fallback && WiredTuning.SpeakerIdleVolume == null)
+				{
+					return;
+				}
+				UpdateOutput(b =>
+				{
+					if (WiredTuning.SpeakerIdleVolume != null && !WriteRoute(b))
+					{
+						AudioOutput.Clear(b);
+					}
+				});
+			}
 		}
 		catch (Exception)
 		{
-			// The next output fixes the state.
+			// The next output or input retry carries the state.
 		}
+	}
+
+	// Under outputGate. Only a successful write clears the pending switch.
+	private void MarkFeedbackPending()
+	{
+		Volatile.Write(ref feedbackAttempt, Time.GetTimestamp());
+		feedbackWritePending = true;
 	}
 
 	// The wired link's USB audio endpoint, attached after the link itself (it appeared late, or an earlier sink was
@@ -1033,21 +1059,7 @@ public sealed class BluetoothSession : IDisposable
 			Lost?.Invoke();
 			return true;
 		}
-		try
-		{
-			// The user's speaker route again if the speaker idle volume was in force.
-			UpdateOutput(b =>
-			{
-				if (WiredTuning.SpeakerIdleVolume != null && !WriteRoute(b))
-				{
-					AudioOutput.Clear(b);
-				}
-			});
-		}
-		catch (Exception)
-		{
-			// The next output fixes the state.
-		}
+		SendLinkState();
 		return true;
 	}
 
@@ -1096,7 +1108,10 @@ public sealed class BluetoothSession : IDisposable
 		usb.Dispose();
 		Diagnostics.AppLog.Write(string.Create(System.Globalization.CultureInfo.InvariantCulture,
 			$"wired: back on Bluetooth ({reason}; {WiredInputReports} usb inputs, {IgnoredBluetoothInputs} bluetooth inputs ignored)"));
-		RefreshIdleRoute();
+		if (!Volatile.Read(ref bluetoothGone))
+		{
+			SendLinkState(fallback: true);
+		}
 		return true;
 	}
 

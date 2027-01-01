@@ -66,7 +66,7 @@ internal sealed class KeyboardMouseFeedback(Window window, IReadOnlyList<BridgeH
 		Data data = packet.Data;
 		if ((packet.Header.Type == Keyboard && (data.KeyFlags & 1) == 0) ||
 			(packet.Header.Type == Mouse && read >= HeaderSize + 24 &&
-				motion.Active(data.ButtonFlags, (data.MouseFlags & 1) != 0, data.X, data.Y, Environment.TickCount64)))
+				motion.Active(packet.Header.Device, data.ButtonFlags, (data.MouseFlags & 1) != 0, data.X, data.Y, Environment.TickCount64)))
 		{
 			SetActive(true);
 		}
@@ -83,30 +83,36 @@ internal sealed class KeyboardMouseFeedback(Window window, IReadOnlyList<BridgeH
 
 	internal struct MouseMotion
 	{
+		private nint lastDevice;
 		private int dx, dy, lastX, lastY;
-		private bool havePosition;
+		private bool wasAbsolute;
 		private long start;
 
-		public bool Active(ushort buttons, bool absolute, int x, int y, long now)
+		public bool Active(nint device, ushort buttons, bool absolute, int x, int y, long now)
 		{
+			// Positions and small deltas only make sense on the same device in the same coordinate mode.
+			if (device != lastDevice || absolute != wasAbsolute)
+			{
+				lastDevice = device;
+				wasAbsolute = absolute;
+				dx = dy = 0;
+				lastX = x;
+				lastY = y;
+			}
+			if (absolute)
+			{
+				// A press or wheel report can move too. Its release must not repeat that movement.
+				(int previousX, int previousY) = (lastX, lastY);
+				lastX = x;
+				lastY = y;
+				x -= previousX;
+				y -= previousY;
+			}
 			// Left, right, middle and side button presses, vertical and horizontal wheels.
 			if ((buttons & 0x0D55) != 0)
 			{
 				dx = dy = 0;
 				return true;
-			}
-			if (absolute)
-			{
-				(int previousX, int previousY) = (lastX, lastY);
-				lastX = x;
-				lastY = y;
-				if (!havePosition)
-				{
-					havePosition = true;
-					return false;
-				}
-				x -= previousX;
-				y -= previousY;
 			}
 			// Accumulate small deltas from high polling rate mice. Opposite jitter cancels.
 			if (now - start > 40 || (dx == 0 && dy == 0))

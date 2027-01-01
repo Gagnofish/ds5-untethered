@@ -247,6 +247,73 @@ public class BluetoothSessionWiredTests
 		Assert.Equal(9, LastBluetoothOutput(bt)[3 + OutputBlock.Red]);
 	}
 
+	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(false, false)]
+	public void FeedbackSwitch_ReturnToBluetoothCarriesBothTriggersAndMotors(bool cableLost, bool paused)
+	{
+		FakeLink bt = new();
+		using BluetoothSession session = new(bt);
+		session.Start();
+		byte[] right = TriggerEffects.Weapon(2, 7, 6), left = TriggerEffects.Feedback(1, 4);
+		session.SetClassicRumble(50, 80);
+		session.UpdateOutput(b => OutputBlock.SetTriggers(b, right, TriggerEffects.Off()));
+		session.SetFeedbackPaused(!paused);
+		FakeLink usb = new(Transport.Usb, UsbReports.OutputSize);
+		session.AttachWired(usb);
+		session.UpdateOutput(b =>
+		{
+			Array.Clear(b);
+			b[OutputBlock.Flag0] = OutputBlock.LeftTriggerEffect;
+			left.CopyTo(b, OutputBlock.LeftTrigger);
+		});
+		session.SetFeedbackPaused(paused);
+		bt.Writes.Clear();
+		if (cableLost)
+		{
+			using ManualResetEventSlim back = new();
+			session.WiredLost += _ => back.Set();
+			usb.FailReads = true;
+			Assert.True(back.Wait(3000));
+		}
+		else
+		{
+			Assert.True(session.DetachWired("test"));
+		}
+		Assert.Single(bt.Writes);
+		byte[] sent = LastBluetoothOutput(bt)[3..];
+		Assert.Equal(paused ? 0 : 50, sent[OutputBlock.MotorLeft]);
+		Assert.Equal(paused ? 0 : 80, sent[OutputBlock.MotorRight]);
+		Assert.NotEqual(0, sent[OutputBlock.Flag0] & OutputBlock.RightTriggerEffect);
+		Assert.NotEqual(0, sent[OutputBlock.Flag0] & OutputBlock.LeftTriggerEffect);
+		Assert.Equal(paused ? TriggerEffects.Off() : right, sent.AsSpan(OutputBlock.RightTrigger, TriggerEffects.Size).ToArray());
+		Assert.Equal(paused ? TriggerEffects.Off() : left, sent.AsSpan(OutputBlock.LeftTrigger, TriggerEffects.Size).ToArray());
+	}
+
+	[Fact]
+	public void FeedbackSwitch_RetriesThePauseWhenTheFirstCableWriteFails()
+	{
+		FakeLink bt = new();
+		GameClock clock = new();
+		using BluetoothSession session = new(bt) { Time = clock };
+		session.Start();
+		session.SetClassicRumble(50, 80);
+		session.SetFeedbackPaused(true);
+		FakeLink usb = new(Transport.Usb, UsbReports.OutputSize) { FailWrites = true };
+		session.AttachWired(usb);
+		usb.FailWrites = false;
+		session.SetFeedbackPaused(true);
+		Assert.Empty(usb.Writes);
+		clock.Advance(TimeSpan.FromMilliseconds(100));
+		session.SetFeedbackPaused(true);
+		byte[] sent = Assert.Single(usb.Writes)[1..];
+		Assert.Equal(0, sent[OutputBlock.MotorLeft]);
+		Assert.Equal(0, sent[OutputBlock.MotorRight]);
+		Assert.Equal(TriggerEffects.Off(), sent.AsSpan(OutputBlock.RightTrigger, TriggerEffects.Size).ToArray());
+	}
+
 	// Bluetooth disconnected on purpose while wired: its reader ends quietly (no Lost), input and output stay on USB.
 	// Then the cable is pulled: with no Bluetooth left the controller is lost, as a switched-off one is.
 	[Fact]
