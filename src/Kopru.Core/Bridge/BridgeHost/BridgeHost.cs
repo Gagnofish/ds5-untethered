@@ -703,6 +703,7 @@ public sealed partial class BridgeHost : IAsyncDisposable, IGameBridge
 		private int closed;
 
 		private readonly byte[] lastActivityInput = new byte[InputActivity.Size];
+		private InputActivity.FeedbackTouches feedbackTouches;
 
 		public Connection(IHidLink link, DeviceIdentity identity, BridgeHost host)
 		{
@@ -875,7 +876,8 @@ public sealed partial class BridgeHost : IAsyncDisposable, IGameBridge
 		{
 			Protocol.InputState input = Session.LastInput;
 			Latency.Record(Session.LastReadTicks, input.Sequence, input.SensorTicks, System.Diagnostics.Stopwatch.GetTimestamp());
-			if (host.keyboardMouseActive && InputActivity.Engaged(body))
+			bool touched = feedbackTouches.Update(body);
+			if (host.keyboardMouseActive && (touched || InputActivity.Engaged(body)))
 			{
 				host.keyboardMouseActive = false;
 			}

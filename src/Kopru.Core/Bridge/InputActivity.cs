@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using Kopru.Core.Input;
+
 namespace Kopru.Core.Bridge;
 
 // Tells real use of the controller from the noise in its input body: the counter, timestamps, gyro and accelerometer
@@ -9,6 +11,39 @@ public static class InputActivity
 	public const int Size = 10;
 
 	public const int StickTolerance = 12;
+
+	// An intentional touch or swipe can take feedback back without a physical click.
+	// Remember each contact across the switch so a resting finger, jitter or a lift cannot.
+	internal struct FeedbackTouches
+	{
+		private TouchPoint first, second;
+		private bool initialized;
+		private const int Travel = 12;
+
+		public bool Update(ReadOnlySpan<byte> body)
+		{
+			if (body.Length < DesktopMode.MinBodySize)
+			{
+				return false;
+			}
+			bool moved = Track(ref first, TouchPoint.Parse(body[DesktopMode.Touch1..]));
+			moved |= Track(ref second, TouchPoint.Parse(body[DesktopMode.Touch2..]));
+			bool active = initialized && moved;
+			initialized = true;
+			return active;
+		}
+
+		private static bool Track(ref TouchPoint anchor, TouchPoint point)
+		{
+			if (!point.Active || !anchor.Active || point.Id != anchor.Id ||
+				Math.Abs(point.X - anchor.X) >= Travel || Math.Abs(point.Y - anchor.Y) >= Travel)
+			{
+				anchor = point;
+				return point.Active;
+			}
+			return false;
+		}
+	}
 
 	// For feedback switching, a held control counts, returning it to rest does not. Ignore
 	// motion sensors, the reserved button bit, small stick drift and resting trigger noise.

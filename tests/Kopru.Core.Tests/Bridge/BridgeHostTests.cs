@@ -175,6 +175,44 @@ public class BridgeHostTests
 		};
 
 	[Fact]
+	public async Task FeedbackResumesOnTouchOrSwipeButNotJitterOrLift()
+	{
+		await using BridgeHost host = Host();
+		FakeLink link = new();
+		controllers.Links.Enqueue(link);
+		int reports = 0;
+		host.RawInput += _ => Interlocked.Increment(ref reports);
+		await host.StartAsync();
+		WaitUntil(() => host.State == BridgeState.Running);
+
+		void Report(int? x, bool paused)
+		{
+			byte[] b = RemovableLink.Input(0x08);
+			b[34] = x == null ? (byte)0x80 : (byte)1;
+			b[35] = (byte)(x ?? 0);
+			b[36] = 0x40;
+			b[37] = 0x20;
+			b[38] = 0x80;
+			BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(74), Crc.Compute(Crc.InputSeed, b.AsSpan(0, 74)));
+			int before = Volatile.Read(ref reports);
+			link.Feed(b);
+			WaitUntil(() => Volatile.Read(ref reports) > before);
+			Assert.Equal(paused, (link.Writes.Last()[3 + OutputBlock.Flag0] & OutputBlock.CompatibleVibration) != 0);
+		}
+
+		host.SetKeyboardMouseActive(true);
+		Report(null, true);
+		Report(100, false);
+		host.SetKeyboardMouseActive(true);
+		Report(101, true);
+		Report(102, true);
+		Report(140, false);
+		host.SetKeyboardMouseActive(true);
+		Report(null, true);
+		Assert.Single(log, e => e.StartsWith("attach", StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public async Task KeyboardAndPadSwitchFeedbackWithoutDetaching()
 	{
 		await using BridgeHost host = Host();
