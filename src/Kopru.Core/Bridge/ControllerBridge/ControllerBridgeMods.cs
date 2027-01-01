@@ -63,11 +63,10 @@ public sealed partial class ControllerBridge
 	public void WriteModOutput(ModOutput? before = null)
 	{
 		ModOutput? now = ModOutput;
-		(byte[] right, byte[] left) = ControllerTriggers();
 		bool releaseMic = before?.MicLed != null && now?.MicLed == null;
 		session.UpdateOutput(b =>
 		{
-			OutputBlock.SetTriggers(b, right, left);
+			WriteCurrentTriggers(b);
 			if (releaseMic)
 			{
 				OutputBlock.SetMuteLed(b, OutputBlock.MuteLedOff);

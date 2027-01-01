@@ -207,6 +207,8 @@ public sealed partial class ControllerBridge : IDisposable
 
 	// The game's last effect per trigger (as sent, unscaled; null until it sets one). Guarded by lastBlock.
 	private byte[]? gameRight, gameLeft;
+	// A release can race a report between remembering its effects and writing them.
+	private volatile int triggerRelease;
 
 	private long unknownTriggerEffects;
 
@@ -360,9 +362,15 @@ public sealed partial class ControllerBridge : IDisposable
 		CustomRightTrigger = profile.CustomRightTrigger;
 		CustomLeftTrigger = profile.CustomLeftTrigger;
 		TriggerRumbleFeel = profile.PlayedTriggerRumble;
-		(byte[] right, byte[] left) = ControllerTriggers();
-		session.UpdateOutput(b => OutputBlock.SetTriggers(b, right, left));
+		session.UpdateOutput(WriteCurrentTriggers);
 		ResendGameOutput();
+	}
+
+	// Read under the session's output lock so a profile or mod change cannot reapply a released effect.
+	private void WriteCurrentTriggers(byte[] block)
+	{
+		(byte[] right, byte[] left) = ControllerTriggers();
+		OutputBlock.SetTriggers(block, right, left);
 	}
 
 	// The trigger effects (right, left) the controller should have now: the game's last effect per trigger at the
@@ -531,9 +539,10 @@ public sealed partial class ControllerBridge : IDisposable
 	public void Dispose()
 	{
 		// The last rumble must not outlive the bridge (app exit, bridge stop, pad swap): the refill stops topping it up.
+		disposed = true;
+		ReleaseGameTriggers();
 		StopRumble("bridge stopped");
 		LogRumbleSummary("bridge stopped");
-		disposed = true;
 		session.InputBodyReceived -= OnInput;
 		pad.OutputReceived -= OnOutput;
 		pad.AudioReceived -= OnAudio;
@@ -599,8 +608,14 @@ public sealed partial class ControllerBridge : IDisposable
 		bool triggersStarted = false;
 		bool firstEffect = false;
 		bool forceFilteredSend = false;
+		int release;
 		lock (lastBlock)
 		{
+			if (disposed)
+			{
+				return;
+			}
+			release = triggerRelease;
 			CountGameMuteLed(block);
 			// Games resend the same state every frame (repeats still go out for a few reports after a mute LED change).
 			bool forceRaw = resendNext || takesLight || muteLedResends > 0;
@@ -656,6 +671,10 @@ public sealed partial class ControllerBridge : IDisposable
 			bool motorsStarted;
 			lock (rumbleGate)
 			{
+				if (release != triggerRelease)
+				{
+					return;
+				}
 				motorsStarted = running && !gameRumbleOn;
 				gameRumbleOn = running;
 				leftMotor = asked.Left;
@@ -703,6 +722,10 @@ public sealed partial class ControllerBridge : IDisposable
 		// suppressed light animations): rumble haptics and trigger tracking above already consumed this report.
 		lock (lastBlock)
 		{
+			if (release != triggerRelease)
+			{
+				return;
+			}
 			if (!forceFilteredSend && !setupPassed && hasSentBlock && sent.AsSpan().SequenceEqual(lastSentBlock))
 			{
 				sent = [];
@@ -725,6 +748,10 @@ public sealed partial class ControllerBridge : IDisposable
 		session.UpdateOutput(b =>
 		{
 			sent.CopyTo(b, 0);
+			if (release != triggerRelease)
+			{
+				WriteCurrentTriggers(b);
+			}
 			// The game's audio fields are for a wired pad; keep the speaker route while the speaker is on.
 			session.WriteSpeakerRoute(b);
 			// Read under the session's output lock: a mute LED change (BridgeHost.SyncMuteLed sets AppMuteLed, then writes

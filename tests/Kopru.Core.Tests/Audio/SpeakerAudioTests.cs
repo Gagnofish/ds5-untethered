@@ -12,6 +12,7 @@ internal sealed class FakeOpusEncoder : IOpusEncoder
 	private readonly object gate = new();
 
 	public List<short[]> Frames { get; } = [];
+	public Action? OnEncode { get; set; }
 
 	public short[][] Snapshot()
 	{
@@ -23,6 +24,7 @@ internal sealed class FakeOpusEncoder : IOpusEncoder
 
 	public int Encode(ReadOnlySpan<short> pcm, Span<byte> output)
 	{
+		OnEncode?.Invoke();
 		lock (gate)
 		{
 			Frames.Add(pcm.ToArray());
@@ -313,6 +315,32 @@ public class SpeakerAudioTests
 		sender.Push(FourChannel(12000, _ => (1, 1, 0))); // ~11 000 samples into a buffer of MaxBufferedSamples
 		Assert.Equal(SpeakerAudioSender.MaxBufferedSamples, sender.Buffered);
 		Assert.InRange(sender.DroppedSamples, 1000L, 2000L);
+	}
+
+	[Fact]
+	public void FeedbackResume_DuringSpeakerEncodingKeepsSpeechButDropsTheOldHaptics()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		FakeOpusEncoder encoder = new();
+		session.Speaker = new SpeakerAudioSender(encoder);
+		encoder.OnEncode = () =>
+		{
+			encoder.OnEncode = null;
+			session.SetFeedbackPaused(true);
+			session.SetFeedbackPaused(false);
+			session.Haptics.Push(60, -60);
+		};
+		session.Haptics.Push(50, -50);
+		session.PushSpeakerAudio(FourChannel(2800, _ => (3000, 3000, 0)));
+		Assert.True(SpinWait.SpinUntil(() => link.Writes.Count(w => w[0] == SpeakerReports.ReportId) >= 2, 3000));
+		byte[][] reports = link.Writes.Where(w => w[0] == SpeakerReports.ReportId).Take(2).ToArray();
+		byte[] first = reports[0];
+		Assert.All(first[BluetoothReports.HapticsSamplesOffset..SpeakerReports.OpusHeaderOffset], b => Assert.Equal(0, b));
+		Assert.All(first.AsSpan(SpeakerReports.OpusOffset, SpeakerReports.OpusFrameBytes).ToArray(), b => Assert.Equal(0xAB, b));
+		Assert.Equal(Crc.Compute(Crc.OutputSeed, first.AsSpan(0, SpeakerReports.CrcOffset)),
+			BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(SpeakerReports.CrcOffset)));
+		Assert.Equal(60, reports[1][BluetoothReports.HapticsSamplesOffset]);
 	}
 
 	[Fact]

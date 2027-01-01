@@ -446,6 +446,36 @@ public class BluetoothSessionWiredTests
 		WaitUntil(() => session.HapticsReports >= 2);
 	}
 
+	[Fact]
+	public void WiredAudio_PauseAndResumeAfterTake_SilencesOnlyThePendingBlock()
+	{
+		FakeLink usb = new(Transport.Usb, UsbReports.OutputSize);
+		using BluetoothSession session = new(usb);
+		session.Start();
+		FakeWiredAudioSink sink = new();
+		Assert.True(session.AttachWiredAudio(usb.Device, sink));
+		session.Haptics.Push(50, -50);
+
+		// HasSpeakerAudio takes this lock between taking the samples and writing the USB block.
+		lock (sink.Speaker)
+		{
+			session.WakeHaptics();
+			WaitUntil(() => session.Haptics.Buffered == 0);
+			session.SetFeedbackPaused(true);
+			session.SetFeedbackPaused(false);
+			session.Haptics.Push(60, -60);
+		}
+
+		WaitUntil(() => { lock (sink.Writes) return sink.Writes.Count >= 2; });
+		lock (sink.Writes)
+		{
+			Assert.All(sink.Writes[0].Left, v => Assert.Equal(0, v));
+			Assert.All(sink.Writes[0].Right, v => Assert.Equal(0, v));
+			Assert.Equal(60, sink.Writes[1].Left[0]);
+			Assert.Equal(-60, sink.Writes[1].Right[0]);
+		}
+	}
+
 	// Fix 8 diagnostic (KOPRU_WIRED_SPEAKER_IDLE): while the sink's channels 1-2 are quiet the controller's speaker is
 	// muted over USB; sound brings the user's volume back, and leaving wired mode restores it too.
 	[Fact]
@@ -677,8 +707,8 @@ public class BluetoothSessionWiredTests
 		session.WakeHaptics();
 
 		WaitUntil(() => { lock (sink.Writes) return sink.Writes.Count >= 1; });
-		WaitUntil(() => !session.IsHapticsStreaming);
-		Assert.True(sink.Idles >= 1);
+		// The stream marks itself inactive before its finally block tells the sink to idle.
+		WaitUntil(() => !session.IsHapticsStreaming && Volatile.Read(ref sink.Idles) >= 1);
 	}
 
 	[Fact]
