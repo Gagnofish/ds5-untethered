@@ -330,6 +330,48 @@ public class HapticsIdleTests
 	}
 
 	[Fact]
+	public void FeedbackResume_RestartsHeldRumbleAfterTheStreamWentIdle()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = new GameClock() };
+		SendRumble(pad, 200, 100);
+		WaitUntil(() => bridge.RumbleRefills > 3);
+		session.SetFeedbackPaused(true);
+		WaitUntil(() => !session.IsHapticsStreaming);
+		link.Writes.Clear();
+
+		// The game still asks for exactly the same motors. Identical reports are filtered.
+		SendRumble(pad, 200, 100);
+		Assert.False(session.IsHapticsStreaming);
+		session.SetFeedbackPaused(false);
+		WaitUntil(() => link.Writes.Any(w => w[0] == BluetoothReports.HapticsId && w.AsSpan(13, 64).ContainsAnyExcept((byte)0)));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FeedbackResume_DoesNotReviveStoppedOrExpiredRumble(bool expired)
+	{
+		FakeLink link = new();
+		GameClock clock = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = clock };
+		session.SetFeedbackPaused(true);
+		SendRumble(pad, 200, 100);
+		WaitUntil(() => !session.IsHapticsStreaming);
+		if (expired)
+			clock.Advance(ControllerBridge.RumbleHoldLimit + ControllerBridge.RumbleFadeTime + TimeSpan.FromSeconds(1));
+		else
+			SendRumble(pad, 0, 0);
+		session.SetFeedbackPaused(false);
+		Assert.False(session.IsHapticsStreaming);
+		Assert.Equal(0, session.Haptics.Audible);
+	}
+
+	[Fact]
 	public void Rumble_SilentAtLevelZero_StartsAgainWhenTheLevelIsRaised()
 	{
 		FakeLink link = new();

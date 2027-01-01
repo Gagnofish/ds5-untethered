@@ -507,7 +507,7 @@ public sealed class BluetoothSession : IDisposable
 	// as the rumble keeps ahead), so the game's audio arriving in ~10 ms bursts does not run the first reports dry.
 	public const int IdleCushionFrames = 2 * BluetoothReports.HapticsFrames;
 
-	// Called on the haptics thread before each report takes its frames, for a source that keeps frames buffered ahead
+	// Called before each haptics report and once on the reader when feedback resumes, for a source that keeps frames buffered ahead
 	// (the bridge's rumble while the game sends no audio). Must be quick and must not call back into the stream.
 	public Action? HapticsRefill { get; set; }
 
@@ -616,12 +616,18 @@ public sealed class BluetoothSession : IDisposable
 	// outputGate. A partial game report can leave either trigger latched on the controller, so
 	// remember the last valid effect on each side even before the first pause.
 	private bool feedbackPaused;
+	// The reader retries a failed switch at most ten times a second. Any successful output
+	// in the meantime carries the switch too (including both triggers on resume).
+	private volatile bool feedbackWritePending;
+	private long feedbackAttempt;
+	private static readonly TimeSpan FeedbackRetry = TimeSpan.FromMilliseconds(100);
 	private static readonly byte[] TriggerOff = TriggerEffects.Off();
 	private readonly byte[] lastRightEffect = TriggerEffects.Off(), lastLeftEffect = TriggerEffects.Off();
 
 	internal void SetFeedbackPaused(bool paused)
 	{
-		if (feedbackPaused == paused)
+		bool changed = feedbackPaused != paused;
+		if (!changed && (!feedbackWritePending || Time.GetElapsedTime(feedbackAttempt) < FeedbackRetry))
 		{
 			return;
 		}
@@ -629,23 +635,48 @@ public sealed class BluetoothSession : IDisposable
 		{
 			lock (outputGate)
 			{
-				feedbackPaused = paused;
-				Haptics.SetMuted(paused);
-				UpdateOutput(_ => { }, restoreTriggers: !paused);
+				if (changed)
+				{
+					feedbackPaused = paused;
+					Haptics.SetMuted(paused);
+				}
+				else if (!feedbackWritePending)
+				{
+					return;
+				}
+				feedbackAttempt = Time.GetTimestamp();
+				feedbackWritePending = true;
+				UpdateOutput(_ => { });
 			}
 		}
 		catch (Exception e)
 		{
 			// A failed output write must not terminate the input reader.
-			Diagnostics.AppLog.Write("feedback: switching output failed: " + e.Message);
+			if (changed)
+			{
+				Diagnostics.AppLog.Write("feedback: switching output failed: " + e.Message);
+			}
+		}
+		// The silent tail may have ended while muted. Identical game reports are filtered,
+		// so ask for fresh rumble now. The refill checks for stale motors and can itself
+		// write output, so never call it under outputGate.
+		if (changed && !paused)
+		{
+			try
+			{
+				HapticsRefill?.Invoke();
+				WakeHaptics();
+			}
+			catch (Exception e)
+			{
+				Diagnostics.AppLog.Write("feedback: resuming haptics failed: " + e.Message);
+			}
 		}
 	}
 
 	// Changes the output state and sends it at once: over USB (0x02) while wired, else over Bluetooth (0x31). A failed
 	// USB write is left to the wired reader (a pulled cable fails its reads too).
-	public void UpdateOutput(Action<byte[]> change) => UpdateOutput(change, restoreTriggers: false);
-
-	private void UpdateOutput(Action<byte[]> change, bool restoreTriggers)
+	public void UpdateOutput(Action<byte[]> change)
 	{
 		lock (outputGate)
 		{
@@ -682,17 +713,20 @@ public sealed class BluetoothSession : IDisposable
 				OutputBlock.SetRumble(sent, 0, 0, RumbleBits.All);
 				OutputBlock.SetTriggers(sent, TriggerOff, TriggerOff);
 			}
-			else if (restoreTriggers)
+			else if (feedbackWritePending)
 			{
 				OutputBlock.SetTriggers(sent, lastRightEffect, lastLeftEffect);
 			}
-			Send(sent);
+			if (Send(sent))
+			{
+				feedbackWritePending = false;
+			}
 		}
 	}
 
 	// Writes the block as the output report: 0x02 on the cable (wired mode), else 0x31 over Bluetooth (nothing when the
 	// cable is gone and there is no Bluetooth). Under outputGate.
-	private void Send(byte[] sent)
+	private bool Send(byte[] sent)
 	{
 		if (Volatile.Read(ref wired) is { } usb)
 		{
@@ -701,21 +735,23 @@ public sealed class BluetoothSession : IDisposable
 			try
 			{
 				usb.Write(report);
+				return true;
 			}
 			catch (Exception)
 			{
 				// The cable is going; the wired reader notices.
+				return false;
 			}
-			return;
 		}
 		if (usbOnly)
 		{
 			// The USB link is gone and there is no Bluetooth: nothing to send to.
-			return;
+			return false;
 		}
 		byte[] btReport = new byte[Math.Max(link.Device.OutputLength, BluetoothReports.OutputSize)];
 		BluetoothReports.BuildOutput(sent, NextSequence(), btReport);
 		link.Write(btReport);
+		return true;
 	}
 
 	// A source that streams continuously (the game's audio to the virtual pad) is still sending, sound or silence: the
