@@ -329,6 +329,27 @@ public class HapticsIdleTests
 		Assert.Equal(1, session.HapticsStreams);
 	}
 
+	[Fact]
+	public void FeedbackResume_MutedMotorChangesKeepTheStreamIdleUntilTheLatestRequestCanPlay()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = new GameClock() };
+		session.SetFeedbackPaused(true);
+		SendRumble(pad, 200, 0);
+		SendRumble(pad, 0, 200);
+		Assert.Equal(0, session.HapticsThreadsStarted);
+		Assert.Equal(0, bridge.RumbleRefills);
+
+		session.SetFeedbackPaused(false);
+		WaitUntil(() => HapticsWrites(link) > 0);
+		byte[] first = link.Writes.First(w => w[0] == BluetoothReports.HapticsId);
+		int[] left = Enumerable.Range(0, BluetoothReports.HapticsFrames).Select(i => BluetoothReports.HapticsSamplesOffset + 2 * i).ToArray();
+		Assert.All(left, i => Assert.Equal(0, first[i]));
+		Assert.Contains(left, i => first[i + 1] != 0);
+	}
+
 	[Theory]
 	[InlineData(false, false)]
 	[InlineData(true, false)]

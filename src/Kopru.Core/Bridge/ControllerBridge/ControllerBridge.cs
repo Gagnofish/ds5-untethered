@@ -1079,7 +1079,8 @@ public sealed partial class ControllerBridge : IDisposable
 	// are off or the rumble is silent.
 	private void KickRumble()
 	{
-		if (disposed || Motors == (0, 0) || RumbleLevel <= 0 || ClassicRumbleActive)
+		// The latest motor request is already saved. Don't start a stream of zeros for it.
+		if (disposed || session.Haptics.Muted || Motors == (0, 0) || RumbleLevel <= 0 || ClassicRumbleActive)
 		{
 			return;
 		}
@@ -1097,7 +1098,8 @@ public sealed partial class ControllerBridge : IDisposable
 			return;
 		}
 		CheckRumbleStale();
-		if (Time.GetTimestamp() - Interlocked.Read(ref lastAudio) <= AudioIdleTicks || AudioHapticsFlowing || Motors == (0, 0) || ClassicRumbleActive)
+		if (session.Haptics.Muted || Time.GetTimestamp() - Interlocked.Read(ref lastAudio) <= AudioIdleTicks || AudioHapticsFlowing
+			|| Motors == (0, 0) || ClassicRumbleActive)
 		{
 			return;
 		}
