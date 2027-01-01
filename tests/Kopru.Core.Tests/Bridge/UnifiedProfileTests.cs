@@ -3,6 +3,7 @@ using Kopru.Core.Bluetooth;
 using Kopru.Core.Bridge;
 using Kopru.Core.Games;
 using Kopru.Core.Lighting;
+using Kopru.Core.Mods;
 using Kopru.Core.Profiles;
 using Kopru.Core.Protocol;
 using Kopru.Core.Virtual;
@@ -62,6 +63,132 @@ public partial class BridgeTests
 		bridge.ApplyProfile(profile with { GameSession = 2 });
 		Assert.False(bridge.TriggersSeen);
 		AssertPair(bridge.ControllerTriggers(), fallback, fallback);
+	}
+
+	[Fact]
+	public void FeedbackResume_AfterTheGameExitsUsesTheNextProfileInsteadOfItsLastTrigger()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad);
+		byte[] fallback = TriggerEffects.Feedback(1, 3), custom = TriggerEffects.Weapon(3, 7, 5);
+		BridgeProfile profile = new(FallbackTrigger: fallback, GameSession: 1) { CustomLeftTrigger = custom };
+		bridge.ApplyProfile(profile);
+		SendOutput(pad, b => SetRight(b, TriggerEffects.Weapon(2, 6, 8)));
+		session.SetFeedbackPaused(true);
+		// The last packet doesn't mention the latched trigger. The game exits without an Off.
+		SendOutput(pad, b => OutputBlock.SetLightbar(b, 1, 2, 3));
+		bridge.StopAllRumble("the active game exited");
+		bridge.ApplyProfile(profile with { GameSession = 2 });
+		AssertSent(link, TriggerEffects.Off(), TriggerEffects.Off());
+		session.SetFeedbackPaused(false);
+		AssertSent(link, fallback, custom);
+		Assert.Null(bridge.GameUseNow);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void FeedbackResume_HostReleaseDropsBothNativeTriggersAndAcceptsTheSameFirstReport(bool paused)
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { FallbackTrigger = TriggerEffects.Feedback(1, 3) };
+		byte[] right = TriggerEffects.Weapon(2, 6, 8), left = TriggerEffects.Feedback(2, 5);
+		void Play() => SendOutput(pad, b => OutputBlock.SetTriggers(b, right, left));
+		Play();
+		session.SetFeedbackPaused(paused);
+		pad.Released();
+		session.SetFeedbackPaused(false);
+		AssertSent(link, TriggerEffects.Off(), TriggerEffects.Off());
+		Assert.Null(bridge.GameTriggers);
+		Assert.Null(bridge.GameUseNow);
+		Assert.True(bridge.TriggersSeen); // Same game session, so the fallback stays off.
+		Play();
+		AssertSent(link, right, left);
+	}
+
+	[Fact]
+	public void FeedbackResume_PadSwapDropsOldEffectsButALightTimeoutDoesNot()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad);
+		byte[] effect = TriggerEffects.Weapon(2, 6, 8);
+		SendOutput(pad, b => OutputBlock.SetTriggers(b, effect, effect));
+		session.SetFeedbackPaused(true);
+		bridge.EndGameSession("no game output for 3 s");
+		session.SetFeedbackPaused(false);
+		AssertSent(link, effect, effect);
+
+		session.SetFeedbackPaused(true);
+		bridge.Dispose();
+		using VirtualDualSense next = Pad();
+		using ControllerBridge replacement = new(session, next);
+		session.SetFeedbackPaused(false);
+		AssertSent(link, TriggerEffects.Off(), TriggerEffects.Off());
+	}
+
+	[Fact]
+	public void FeedbackResume_AnAlreadyDispatchedReportCannotRearmADisposedBridge()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		// The event already captured the old bridge's handler when the pad swap starts.
+		ControllerBridge? bridge = null;
+		pad.OutputReceived += _ => bridge!.Dispose();
+		bridge = new ControllerBridge(session, pad);
+		session.SetFeedbackPaused(true);
+		SendOutput(pad, b => SetRight(b, TriggerEffects.Weapon(2, 6, 8)));
+		session.SetFeedbackPaused(false);
+		AssertSent(link, TriggerEffects.Off(), TriggerEffects.Off());
+	}
+
+	[Fact]
+	public void FeedbackResume_ExitWhileOffIsInFlightClearsThePreviousEffectBeforeResume()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad);
+		SendOutput(pad, b => SetRight(b, TriggerEffects.Weapon(2, 6, 8)));
+		session.SetFeedbackPaused(true);
+		link.Writes.Clear();
+		bridge.GameUseStarted += _ =>
+		{
+			bridge.StopAllRumble("the active game exited");
+			session.SetFeedbackPaused(false);
+		};
+		SendOutput(pad, b =>
+		{
+			SetRight(b, TriggerEffects.Off());
+			OutputBlock.SetRumble(b, 120, 60);
+		});
+		Assert.NotEmpty(link.Writes);
+		Assert.All(link.Writes, report => Assert.Equal(TriggerEffects.Off(), RightOf(Block(report))));
+	}
+
+	[Fact]
+	public void FeedbackResume_ReleaseDuringAReportCannotBringBackTheOldEffectUnderAMod()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad);
+		byte[] effect = TriggerEffects.Weapon(2, 6, 8), mod = TriggerEffects.Feedback(1, 4);
+		bridge.SetModOutput(new ModOutput { LeftTrigger = mod });
+		session.SetFeedbackPaused(true);
+		// Exit after the game effect was recorded but before its report is written.
+		bridge.GameUseStarted += _ => bridge.StopAllRumble("the active game exited");
+		SendOutput(pad, b => OutputBlock.SetTriggers(b, effect, effect));
+		session.SetFeedbackPaused(false);
+		AssertSent(link, TriggerEffects.Off(), mod);
+		bridge.SetModOutput(null);
+		AssertSent(link, TriggerEffects.Off(), TriggerEffects.Off());
 	}
 
 	[Fact]

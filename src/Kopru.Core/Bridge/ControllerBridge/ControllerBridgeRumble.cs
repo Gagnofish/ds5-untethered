@@ -246,13 +246,46 @@ public sealed partial class ControllerBridge
 		return true;
 	}
 
-	// The active game exited with no other game taking over, or the host released the pad: the motors stop, and so does a
-	// trigger rumble (Xbox Series), the triggers getting back what they have without it.
+	// The active game exited with no other game taking over, or the host released the pad.
+	// A game can leave native triggers latched without ever sending Off, including during a keyboard pause.
 	public bool StopAllRumble(string why)
 	{
+		bool native = ReleaseGameTriggers();
 		bool motors = StopRumble(why);
 		bool triggers = StopTriggerRumble(why);
-		return motors || triggers;
+		return motors || triggers || native;
+	}
+
+	private bool ReleaseGameTriggers()
+	{
+		bool active;
+		lock (lastBlock)
+		{
+			active = gameTriggersOn;
+			// Even a remembered Off may still be on its way to the session.
+			if (!active && gameRight == null && gameLeft == null)
+			{
+				return false;
+			}
+			gameRight = gameLeft = null;
+			gameTriggersOn = false;
+			// Accept even an identical first report. Only a new GameSession resets the fallback rule.
+			hasBlock = hasSentBlock = false;
+			triggerRelease++;
+		}
+		try
+		{
+			session.UpdateOutput(b =>
+			{
+				WriteCurrentTriggers(b);
+				ClearOneShotLedCommands(b);
+			});
+		}
+		catch (Exception)
+		{
+			// The physical controller may already be gone.
+		}
+		return active;
 	}
 
 	// The monitor's pass (BridgeHost) and the rumble refill: zeroes motors whose fade is over.
