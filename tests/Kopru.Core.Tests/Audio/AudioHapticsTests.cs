@@ -792,6 +792,55 @@ public partial class BridgeTests
 		Assert.True(SpinWait.SpinUntil(() => session.HapticsStreams > 0, 5000));
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FeedbackResume_DropsAudioHapticsQueuedBeforeOrDuringPause(bool duringPause)
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link) { PauseHapticsInSilence = true };
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = new SimulatedClock() };
+		byte[] silence = HapticsConverterTests.Audio(480);
+		sbyte[] wave = Wave(30, 80);
+
+		// The game's next packet would carry the overlay, even if the packet itself is silent.
+		session.SetFeedbackPaused(duringPause);
+		SendAudio(pad, silence);
+		bridge.PushAudioHaptics(wave, wave);
+		if (!duringPause)
+		{
+			Assert.Equal(30, bridge.AudioHapticsWaiting);
+			session.SetFeedbackPaused(true);
+		}
+		session.SetFeedbackPaused(false);
+		SendAudio(pad, silence, 8);
+		Assert.Equal(0, session.HapticsThreadsStarted);
+
+		bridge.PushAudioHaptics(wave, wave);
+		SendAudio(pad, silence, 9);
+		WaitUntil(() => link.Writes.Any(w => w[0] == BluetoothReports.HapticsId && w.AsSpan(13, 64).ContainsAnyExcept((byte)0)));
+	}
+
+	[Fact]
+	public void FeedbackResume_DropsTheNativeHapticsFilterTail()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link) { PauseHapticsInSilence = true };
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad);
+		// End the muted packet at full amplitude so a surviving filter tail would wake the stream.
+		byte[] hit = HapticsConverterTests.Audio(480, ch3: _ => 1);
+		session.SetFeedbackPaused(true);
+		SendAudio(pad, hit);
+		session.SetFeedbackPaused(false);
+		SendAudio(pad, HapticsConverterTests.Audio(480), 8);
+		Assert.Equal(0, session.HapticsThreadsStarted);
+
+		SendAudio(pad, hit, 9);
+		WaitUntil(() => link.Writes.Any(w => w[0] == BluetoothReports.HapticsId && w.AsSpan(13, 64).ContainsAnyExcept((byte)0)));
+	}
+
 	// Audio haptics switched off: the frames still waiting to ride on the game's stream are dropped, none come after it.
 	[Fact]
 	public void AudioHaptics_Stopped_DropsTheFramesStillWaiting()

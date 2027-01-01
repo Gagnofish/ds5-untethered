@@ -59,6 +59,19 @@ public class ClassicRumbleTests
 	private static (byte Left, byte Right) MotorsIn(byte[] block) => (block[OutputBlock.MotorLeft], block[OutputBlock.MotorRight]);
 
 	[Fact]
+	public void FeedbackResume_NeverWritesExpiredClassicMotors()
+	{
+		using Rig rig = new();
+		rig.Session.SetFeedbackPaused(true);
+		rig.Rumble(200, 100);
+		rig.Clock.Advance(rig.Bridge.HoldLimit + ControllerBridge.RumbleFadeTime + TimeSpan.FromSeconds(1));
+		rig.Link.Writes.Clear();
+		rig.Session.SetFeedbackPaused(false);
+		Assert.NotEmpty(rig.Blocks);
+		Assert.All(rig.Blocks, b => Assert.Equal(((byte)0, (byte)0), MotorsIn(b)));
+	}
+
+	[Fact]
 	public void Classic_SendsTheGamesMotorsInReport0x31_AndNoHapticTones()
 	{
 		using Rig rig = new();

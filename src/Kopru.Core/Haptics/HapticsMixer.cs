@@ -60,13 +60,15 @@ public sealed class HapticsMixer
 
 	private bool muted;
 
+	internal bool Muted => Volatile.Read(ref muted);
+
 	// Keep the stream clock (including speaker and mic) running. Drop queued samples and the
 	// fade tail on both edges so a short hit never plays when switching back to the pad.
 	internal void SetMuted(bool value)
 	{
 		lock (gate)
 		{
-			muted = value;
+			Volatile.Write(ref muted, value);
 			head = count = audible = fadeIn = fadeOut = gapFrames = 0;
 			lastLeft = lastRight = fadeFromLeft = fadeFromRight = 0;
 			holding = false;

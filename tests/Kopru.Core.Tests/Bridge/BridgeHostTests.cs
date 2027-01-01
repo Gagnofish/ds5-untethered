@@ -175,6 +175,44 @@ public class BridgeHostTests
 		};
 
 	[Fact]
+	public async Task FeedbackResumesOnTouchOrSwipeButNotJitterOrLift()
+	{
+		await using BridgeHost host = Host();
+		FakeLink link = new();
+		controllers.Links.Enqueue(link);
+		int reports = 0;
+		host.RawInput += _ => Interlocked.Increment(ref reports);
+		await host.StartAsync();
+		WaitUntil(() => host.State == BridgeState.Running);
+
+		void Report(int? x, bool paused)
+		{
+			byte[] b = RemovableLink.Input(0x08);
+			b[34] = x == null ? (byte)0x80 : (byte)1;
+			b[35] = (byte)(x ?? 0);
+			b[36] = 0x40;
+			b[37] = 0x20;
+			b[38] = 0x80;
+			BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(74), Crc.Compute(Crc.InputSeed, b.AsSpan(0, 74)));
+			int before = Volatile.Read(ref reports);
+			link.Feed(b);
+			WaitUntil(() => Volatile.Read(ref reports) > before);
+			Assert.Equal(paused, (link.Writes.Last()[3 + OutputBlock.Flag0] & OutputBlock.CompatibleVibration) != 0);
+		}
+
+		host.SetKeyboardMouseActive(true);
+		Report(null, true);
+		Report(100, false);
+		host.SetKeyboardMouseActive(true);
+		Report(101, true);
+		Report(102, true);
+		Report(140, false);
+		host.SetKeyboardMouseActive(true);
+		Report(null, true);
+		Assert.Single(log, e => e.StartsWith("attach", StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public async Task KeyboardAndPadSwitchFeedbackWithoutDetaching()
 	{
 		await using BridgeHost host = Host();
@@ -198,6 +236,32 @@ public class BridgeHostTests
 		Assert.Equal(BridgeState.Running, host.State);
 		Assert.Single(log, e => e.StartsWith("attach", StringComparison.Ordinal));
 		Assert.DoesNotContain(log, e => e.StartsWith("detach", StringComparison.Ordinal));
+	}
+
+	[Theory]
+	[InlineData(Transport.Bluetooth, 3)]
+	[InlineData(Transport.Usb, 1)]
+	public async Task KeyboardPause_CoversProfileWritesBeforeTheFirstInput(Transport transport, int offset)
+	{
+		await using BridgeHost host = Host();
+		byte[] effect = TriggerEffects.Weapon(2, 7, 6);
+		host.ApplyProfile(new BridgeProfile { CustomRightTrigger = effect });
+		await host.StartAsync();
+		WaitUntil(() => host.State == BridgeState.WaitingForController);
+		host.SetKeyboardMouseActive(true);
+		FakeLink link = new(transport);
+		controllers.Links.Enqueue(link);
+		WaitUntil(() => host.State == BridgeState.Running);
+
+		// The profile can reach a connected controller before it sends even a neutral report.
+		byte[] Right(byte[] report) => report.AsSpan(offset + OutputBlock.RightTrigger, TriggerEffects.Size).ToArray();
+		byte[][] writes = link.Writes.Where(w => (w[offset + OutputBlock.Flag0] & OutputBlock.RightTriggerEffect) != 0).ToArray();
+		Assert.NotEmpty(writes);
+		Assert.All(writes, w => Assert.Equal(TriggerEffects.Off(), Right(w)));
+
+		link.Feed(transport == Transport.Usb ? UsbInput(55) : RemovableLink.Input(0x08, l2: 55));
+		WaitUntil(() => Right(link.Writes.Last()).SequenceEqual(effect));
+		Assert.Single(log, e => e.StartsWith("attach", StringComparison.Ordinal));
 	}
 
 	[Fact]

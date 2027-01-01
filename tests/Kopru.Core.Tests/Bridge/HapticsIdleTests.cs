@@ -330,6 +330,79 @@ public class HapticsIdleTests
 	}
 
 	[Fact]
+	public void FeedbackResume_MutedMotorChangesKeepTheStreamIdleUntilTheLatestRequestCanPlay()
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = new GameClock() };
+		session.SetFeedbackPaused(true);
+		SendRumble(pad, 200, 0);
+		SendRumble(pad, 0, 200);
+		Assert.Equal(0, session.HapticsThreadsStarted);
+		Assert.Equal(0, bridge.RumbleRefills);
+
+		session.SetFeedbackPaused(false);
+		WaitUntil(() => HapticsWrites(link) > 0);
+		byte[] first = link.Writes.First(w => w[0] == BluetoothReports.HapticsId);
+		int[] left = Enumerable.Range(0, BluetoothReports.HapticsFrames).Select(i => BluetoothReports.HapticsSamplesOffset + 2 * i).ToArray();
+		Assert.All(left, i => Assert.Equal(0, first[i]));
+		Assert.Contains(left, i => first[i + 1] != 0);
+	}
+
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void FeedbackResume_RestartsHeldRumbleAfterTheStreamWentIdle(bool gameAudio, bool audioHaptics)
+	{
+		FakeLink link = new();
+		using BluetoothSession session = new(link) { PauseHapticsInSilence = gameAudio || audioHaptics };
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = new GameClock() };
+		SendRumble(pad, 200, 100);
+		WaitUntil(() => bridge.RumbleRefills > 3);
+		session.SetFeedbackPaused(true);
+		WaitUntil(() => !session.IsHapticsStreaming);
+		link.Writes.Clear();
+
+		// A last packet just before switching back must not leave the motors waiting for another one.
+		if (gameAudio)
+			pad.Submit(Audio(0, Silence), _ => { });
+		if (audioHaptics)
+			bridge.PushAudioHaptics(new sbyte[30], new sbyte[30]);
+
+		// The game still asks for exactly the same motors. Identical reports are filtered.
+		SendRumble(pad, 200, 100);
+		Assert.False(session.IsHapticsStreaming);
+		session.SetFeedbackPaused(false);
+		Assert.True(session.IsHapticsStreaming);
+		WaitUntil(() => link.Writes.Any(w => w[0] == BluetoothReports.HapticsId && w.AsSpan(13, 64).ContainsAnyExcept((byte)0)));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FeedbackResume_DoesNotReviveStoppedOrExpiredRumble(bool expired)
+	{
+		FakeLink link = new();
+		GameClock clock = new();
+		using BluetoothSession session = new(link);
+		using VirtualDualSense pad = Pad();
+		using ControllerBridge bridge = new(session, pad) { Time = clock };
+		session.SetFeedbackPaused(true);
+		SendRumble(pad, 200, 100);
+		WaitUntil(() => !session.IsHapticsStreaming);
+		if (expired)
+			clock.Advance(ControllerBridge.RumbleHoldLimit + ControllerBridge.RumbleFadeTime + TimeSpan.FromSeconds(1));
+		else
+			SendRumble(pad, 0, 0);
+		session.SetFeedbackPaused(false);
+		Assert.False(session.IsHapticsStreaming);
+		Assert.Equal(0, session.Haptics.Audible);
+	}
+
+	[Fact]
 	public void Rumble_SilentAtLevelZero_StartsAgainWhenTheLevelIsRaised()
 	{
 		FakeLink link = new();
