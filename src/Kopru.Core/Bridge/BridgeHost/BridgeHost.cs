@@ -712,7 +712,7 @@ public sealed partial class BridgeHost : IAsyncDisposable, IGameBridge
 			this.identity = CalibrationOverlay.Apply(
 				EdgeIdentity.Choose(identity, link.Device.IsEdge, host.inputTransform.RemapSettings.PresentAsEdge).ForSlot(host.Slot), link);
 			pad = CreatePad(host.EffectivePadType);
-			Session = new BluetoothSession(link) { PauseHapticsInSilence = host.PauseHapticsInSilence };
+			Session = new BluetoothSession(link, host.keyboardMouseActive) { PauseHapticsInSilence = host.PauseHapticsInSilence };
 			Bridge = CreateBridge();
 			host.Shortcuts.Reset();
 			host.Combos.Reset();

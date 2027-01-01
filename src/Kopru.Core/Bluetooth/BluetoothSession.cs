@@ -104,6 +104,16 @@ public sealed class BluetoothSession : IDisposable
 		this.link = link;
 	}
 
+	// Start and the selected profile can both write output before the first physical input.
+	internal BluetoothSession(IHidLink link, bool pauseFeedback) : this(link)
+	{
+		if (pauseFeedback)
+		{
+			feedbackPaused = true;
+			Haptics.SetMuted(true);
+		}
+	}
+
 	private readonly bool usbOnly;
 
 	// Runs on the controller's USB link alone (taken over while on the cable, never on Bluetooth in this session):

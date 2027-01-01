@@ -238,6 +238,32 @@ public class BridgeHostTests
 		Assert.DoesNotContain(log, e => e.StartsWith("detach", StringComparison.Ordinal));
 	}
 
+	[Theory]
+	[InlineData(Transport.Bluetooth, 3)]
+	[InlineData(Transport.Usb, 1)]
+	public async Task KeyboardPause_CoversProfileWritesBeforeTheFirstInput(Transport transport, int offset)
+	{
+		await using BridgeHost host = Host();
+		byte[] effect = TriggerEffects.Weapon(2, 7, 6);
+		host.ApplyProfile(new BridgeProfile { CustomRightTrigger = effect });
+		await host.StartAsync();
+		WaitUntil(() => host.State == BridgeState.WaitingForController);
+		host.SetKeyboardMouseActive(true);
+		FakeLink link = new(transport);
+		controllers.Links.Enqueue(link);
+		WaitUntil(() => host.State == BridgeState.Running);
+
+		// The profile can reach a connected controller before it sends even a neutral report.
+		byte[] Right(byte[] report) => report.AsSpan(offset + OutputBlock.RightTrigger, TriggerEffects.Size).ToArray();
+		byte[][] writes = link.Writes.Where(w => (w[offset + OutputBlock.Flag0] & OutputBlock.RightTriggerEffect) != 0).ToArray();
+		Assert.NotEmpty(writes);
+		Assert.All(writes, w => Assert.Equal(TriggerEffects.Off(), Right(w)));
+
+		link.Feed(transport == Transport.Usb ? UsbInput(55) : RemovableLink.Input(0x08, l2: 55));
+		WaitUntil(() => Right(link.Writes.Last()).SequenceEqual(effect));
+		Assert.Single(log, e => e.StartsWith("attach", StringComparison.Ordinal));
+	}
+
 	[Fact]
 	public async Task Start_WithoutController_Waits_ThenRunsWhenItAppears()
 	{
